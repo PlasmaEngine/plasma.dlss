@@ -38,3 +38,11 @@ Clone with `git clone --recurse-submodules` (or run `git submodule update --init
 2. Set `STREAMLINE_SDK_PATH` to the extracted folder, so the build copies the runtime next to the plugin.
 3. Set `PLASMA_SDK_ROOT` to the engine root.
 4. Run `plasmabuild build DLSSPlugin` in this directory.
+
+## Release status
+
+To do before a full release: this version is built and verified in the local package folder only. Do not publish or tag it for full release until user testing passes on real hardware:
+
+- NVIDIA GPUs: DLSS Frame Generation and Multi Frame Generation (3x/4x), Super Resolution and Ray Reconstruction.
+- Reflex latency.
+- AMD and Intel Arc GPUs: the package reports itself unsupported and other backends keep working.
