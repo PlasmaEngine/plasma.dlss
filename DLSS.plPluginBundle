@@ -5,7 +5,7 @@ PluginInfo
 {
 	string %DisplayName{"NVIDIA DLSS"}
 	string %Category{"Rendering"}
-	string %MinEngineVersion{"0.12.1"}
+	string %MinEngineVersion{"0.13.0"}
 	string %MaxEngineVersion{""}
 	string %Icon{"DLSSIcon.png"}
 	string %Banner{"DLSSBanner.png"}
