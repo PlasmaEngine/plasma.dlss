@@ -1,6 +1,7 @@
 #include <DLSSPlugin/DLSSPluginPCH.h>
 
 #include <DLSSPlugin/Streamline.h>
+#include <Foundation/Configuration/CVar.h>
 #include <RendererCore/FrameGeneration/FrameGeneration.h>
 #include <RendererCore/FrameGeneration/LowLatency.h>
 #include <RendererFoundation/CommandEncoder/CommandEncoder.h>
@@ -10,10 +11,12 @@
 #include <sl_pcl.h>
 #include <sl_reflex.h>
 
+plCVarBool cvar_DLSSVulkanFrameGeneration("DLSS.Vulkan.FrameGeneration", false, plCVarFlags::Save, "Offers DLSS Frame Generation on Vulkan (experimental: the window surface is created without Streamline's hooks and only one generated frame is supported).");
+
 /// NVIDIA DLSS Frame Generation (and Multi Frame Generation) through Streamline. Streamline's proxy swap chain presents
 /// the generated frames; it wraps every game window swap chain while the plugin is loaded (plStreamline's native hook),
 /// so turning frame generation on or off only changes the DLSS-G mode. Needs an RTX 40 series GPU or newer (3x and more:
-/// RTX 50 series) and Reflex.
+/// RTX 50 series) and Reflex. On Vulkan it is experimental and off unless DLSS.Vulkan.FrameGeneration is set.
 class plFrameGenerationBackendDLSS : public plFrameGenerationBackend
 {
   PL_ADD_DYNAMIC_REFLECTION(plFrameGenerationBackendDLSS, plFrameGenerationBackend);
@@ -71,6 +74,9 @@ plFrameGenerationCapabilities plFrameGenerationBackendDLSS::QueryCapabilities(pl
   if (!plStreamline::IsFeatureSupported(sl::kFeatureDLSS_G))
     return caps;
 
+  if (plStreamline::IsVulkan() && !cvar_DLSSVulkanFrameGeneration.GetValue())
+    return caps;
+
   caps.m_bSupported = true;
   caps.m_uiMaxGeneratedFrames = 1;
 
@@ -79,6 +85,13 @@ plFrameGenerationCapabilities plFrameGenerationBackendDLSS::QueryCapabilities(pl
   {
     caps.m_uiMaxGeneratedFrames = plMath::Max<plUInt32>(state.numFramesToGenerateMax, 1u);
     caps.m_bSupportsDynamic = state.bIsDynamicMFGSupported == sl::Boolean::eTrue;
+  }
+
+  // Multi frame generation and its dynamic mode are D3D12 only in Streamline.
+  if (plStreamline::IsVulkan())
+  {
+    caps.m_uiMaxGeneratedFrames = 1;
+    caps.m_bSupportsDynamic = false;
   }
 
   // Streamline wraps the swap chain for as long as the plugin is loaded; DLSS-G only switches its mode.

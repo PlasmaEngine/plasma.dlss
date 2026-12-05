@@ -8,18 +8,18 @@
 PackageInfo
 {
 	string %Id{"plasma.dlss"}
-	string %Version{"2.0.0"}
+	string %Version{"2.1.0"}
 	string %Publisher{"PlasmaTechnology"}
 	string %License{"MIT"}
 	string %Homepage{"https://plasmagameengine.com"}
 
-	string %MinEngineVersion{"0.13.0"}
+	string %MinEngineVersion{"0.14.0"}
 	string %MaxEngineVersion{""}
-	string %AbiTag{"win64-msvc19-0.13.0-abi7-dev"}
+	string %AbiTag{"win64-msvc19-0.14.0-abi7-dev"}
 
 	string %DisplayName{"NVIDIA DLSS"}
 	string %Category{"Rendering"}
-	string %Description{"NVIDIA DLSS through the Streamline SDK on D3D12 with NVIDIA RTX GPUs: Super Resolution and DLAA (Rendering.Upscaler = DLSS), Ray Reconstruction (Rendering.Upscaler.RayReconstruction, pipelines with the path tracing pass), Frame Generation and Multi Frame Generation (Rendering.FrameGeneration = DLSS, RTX 40 series and newer), and Reflex (Rendering.LowLatency). Vulkan is not supported yet. The plugin contains no NVIDIA code and ships no NVIDIA runtime: a game ships the signed Streamline DLLs (sl.*.dll, nvngx_dlss*.dll) from the Streamline release next to its executable. Can be installed alongside the other upscaler packages; the game settings choose between them."}
+	string %Description{"NVIDIA DLSS through the Streamline SDK on D3D12 and Vulkan with NVIDIA RTX GPUs: Super Resolution and DLAA (Rendering.Upscaler = DLSS), Ray Reconstruction (Rendering.Upscaler.RayReconstruction, pipelines with the path tracing pass), Frame Generation and Multi Frame Generation (Rendering.FrameGeneration = DLSS, RTX 40 series and newer), and Reflex (Rendering.LowLatency). On Vulkan (-renderer Vulkan) Super Resolution, Ray Reconstruction and Reflex are supported; Frame Generation is experimental (one generated frame, off unless DLSS.Vulkan.FrameGeneration is set), and the plugin has to be loaded before the renderer starts. The plugin contains no NVIDIA code and ships no NVIDIA runtime: a game ships the signed Streamline DLLs (sl.*.dll, nvngx_dlss*.dll) from the Streamline release next to its executable. Can be installed alongside the other upscaler packages; the game settings choose between them."}
 	string %Icon{"Branding/DLSSIcon.png"}
 	string %Banner{"Branding/DLSSBanner.png"}
 

@@ -10,7 +10,7 @@
 #include <sl_dlss.h>
 #include <sl_dlss_d.h>
 
-/// NVIDIA DLSS Super Resolution (and DLAA) through Streamline on D3D12. Needs an NVIDIA RTX GPU and the Streamline
+/// NVIDIA DLSS Super Resolution (and DLAA) through Streamline on D3D12 and Vulkan. Needs an NVIDIA RTX GPU and the Streamline
 /// runtime (sl.interposer.dll, sl.dlss.dll, nvngx_dlss.dll) next to the plugin or the executable.
 class plUpscalerBackendDLSS : public plUpscalerBackend
 {
