@@ -11,7 +11,7 @@ Adds NVIDIA's RTX features to the engine through the [Streamline SDK](https://gi
 
 - Ray reconstruction replaces DLSS Super Resolution and the path tracer's denoiser while it runs. It needs a render pipeline with the path tracing pass, whose G-buffer it derives its guide images from.
 - Frame generation only runs in game windows, never in the editor. It needs Reflex, which the engine turns on with it.
-- Platform: D3D12 on Windows. Vulkan is not supported yet.
+- Platform: D3D12 and Vulkan on Windows. Streamline is initialized for the API the application starts with (`-renderer Vulkan` selects Vulkan). On Vulkan, Super Resolution, Ray Reconstruction and Reflex are supported; Frame Generation is experimental (one generated frame, set `DLSS.Vulkan.FrameGeneration` to offer it). The plugin must be loaded before the renderer starts on Vulkan, because Streamline's extensions, features and queues are added when the device is created.
 
 ## How it runs
 

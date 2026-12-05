@@ -40,6 +40,8 @@ public static class PlasmaPackageDLSS
         // Headers only: the signature check in sl_security.h loads WinTrust and Crypt32 itself, and the plugin loads
         // sl.interposer.dll at run time.
         rules.PublicIncludePaths.Add(Path.Combine(sdkRoot, "include"));
+        // sl_helpers_vk.h needs the Vulkan types; they come from the engine's Vulkan headers.
+        rules.PrivateIncludePaths.Add(Path.Combine(PlasmaPackageSdk.Root, "Code", "ThirdParty", "Vulkan-Headers", "include"));
         // DXGI finds the vendor of the device's adapter before Streamline is handed the device.
         rules.PrivateLibraries.Add("dxgi.lib");
 

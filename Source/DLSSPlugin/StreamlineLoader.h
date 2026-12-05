@@ -10,4 +10,7 @@ namespace plStreamlineLoader
   plResult Load(plStringView sDirectory);
   void Unload();
   bool IsLoaded();
+
+  /// rief An export of the loaded interposer (vkGetDeviceProcAddr, vkGetInstanceProcAddr), or nullptr.
+  void* GetInterposerProcAddress(const char* szName);
 } // namespace plStreamlineLoader

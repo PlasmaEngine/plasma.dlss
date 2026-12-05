@@ -13,7 +13,8 @@ struct plFrameGenerationSceneParams;
 ///
 /// Loads sl.interposer.dll from the plugin's directory after checking its NVIDIA signature, initializes Streamline in
 /// manual-hooking mode when the plugin loads (before the engine creates its device, where possible), hands it the D3D12
-/// device, and lets it wrap the command queue creation and the window swap chain through a plGALNativeHook. The plugin
+/// or Vulkan device, and lets it wrap the command queue creation and the window swap chain through a plGALNativeHook
+/// (D3D12) or plGALVulkanNativeHook (Vulkan: extensions, features and queues at device creation, swap chain proxies). The plugin
 /// links none of NVIDIA's code: every sl* function is forwarded to the loaded interposer (StreamlineLoader.cpp).
 namespace plStreamline
 {
@@ -23,8 +24,11 @@ namespace plStreamline
   /// \brief Calls slShutdown and unloads the interposer.
   void Shutdown();
 
-  /// \brief slInit succeeded and the D3D12 device was handed to Streamline.
+  /// \brief slInit succeeded and the D3D12 or Vulkan device was handed to Streamline.
   bool IsReady();
+
+  /// \brief Streamline was initialized for Vulkan (-renderer Vulkan) rather than D3D12.
+  bool IsVulkan();
 
   /// \brief The native D3D12 device Streamline was given, or nullptr.
   void* GetD3DDevice();
@@ -50,7 +54,8 @@ namespace plStreamline
 
   sl::float4x4 ToSL(const plMat4& m);
 
-  /// \brief A Streamline resource for an engine texture. D3D12 state: shader resource for inputs, unordered access for outputs.
+  /// \brief A Streamline resource for an engine texture: inputs in their shader read state, outputs in unordered access
+  /// (D3D12 states, Vulkan layouts).
   sl::Resource MakeResource(plGALDevice& ref_device, plGALTextureHandle hTexture, bool bUnorderedAccess);
 
   /// \brief Tags resources of a frame on the main viewport.

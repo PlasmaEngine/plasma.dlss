@@ -7,11 +7,18 @@
 #include <Foundation/Strings/StringConversion.h>
 #include <Foundation/Threading/Lock.h>
 #include <Foundation/Threading/Mutex.h>
+#include <Foundation/Utilities/CommandLineUtils.h>
 #include <RendererCore/FrameGeneration/FrameGeneration.h>
 #include <RendererFoundation/Device/NativeHooks.h>
+#include <RendererFoundation/Device/NativeHooksVulkan.h>
 
 #include <d3d12.h>
 #include <dxgi1_6.h>
+
+// Only the Vulkan types: functions come from the device or, for the swap chain, from Streamline's interposer.
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
+#include <sl_helpers_vk.h>
 
 namespace
 {
@@ -23,6 +30,11 @@ namespace
 
   bool s_bInitialized = false;
   void* s_pD3DDevice = nullptr;
+
+  /// Streamline runs on one graphics API, chosen at slInit from the -renderer command line option.
+  bool s_bVulkan = false;
+  void* s_pVkDevice = nullptr;
+  void* s_pVkPhysicalDevice = nullptr;
   plUInt8 s_AdapterLuid[sizeof(LUID)] = {};
   bool s_bHasAdapterLuid = false;
 
@@ -143,11 +155,63 @@ namespace
     return true;
   }
 
+  class plStreamlineVulkanHook;
+  plStreamlineVulkanHook* s_pVulkanHook = nullptr;
+  plGALVulkanHookQueues GetVulkanHookQueues();
+
+  /// Hands the Vulkan device to Streamline, once, right after the engine created it. The queues Streamline asked for in
+  /// the device requirements start where the hook's slice of the extra queues starts. Only NVIDIA devices.
+  bool SetVulkanDevice(const plGALVulkanDeviceInfo& info)
+  {
+    if (s_pVkDevice != nullptr)
+      return s_pVkDevice == info.m_pDevice;
+    if (!s_bInitialized || !s_bVulkan)
+      return false;
+
+    if (info.m_uiVendorId != 0x10DE)
+    {
+      plLog::Info("DLSS: the GPU is not an NVIDIA GPU; DLSS, DLSS Frame Generation, DLSS Ray Reconstruction and Reflex are unavailable.");
+      return false;
+    }
+
+    const plGALVulkanHookQueues queues = GetVulkanHookQueues();
+
+    sl::VulkanInfo vulkanInfo;
+    vulkanInfo.device = static_cast<VkDevice>(info.m_pDevice);
+    vulkanInfo.instance = static_cast<VkInstance>(info.m_pInstance);
+    vulkanInfo.physicalDevice = static_cast<VkPhysicalDevice>(info.m_pPhysicalDevice);
+    vulkanInfo.graphicsQueueFamily = queues.m_uiGraphicsQueueFamily;
+    vulkanInfo.graphicsQueueIndex = queues.m_uiGraphicsQueueIndex;
+    vulkanInfo.computeQueueFamily = queues.m_uiComputeQueueFamily;
+    vulkanInfo.computeQueueIndex = queues.m_uiComputeQueueIndex;
+    // No optical flow queue: DLSS-G runs optical flow in its interop mode.
+    vulkanInfo.useNativeOpticalFlowMode = false;
+
+    const sl::Result res = slSetVulkanInfo(vulkanInfo);
+    if (res != sl::Result::eOk)
+    {
+      plStreamline::LogResult(res, "slSetVulkanInfo");
+      return false;
+    }
+
+    if (queues.m_uiGraphicsQueueCount + queues.m_uiComputeQueueCount == 0)
+      plLog::Warning("DLSS: the Vulkan device was created before the DLSS plugin was loaded, so Streamline has no queues of its own. DLSS Frame Generation may be unavailable; load the plugin before the device (a required plugin of the project).");
+
+    s_pVkDevice = info.m_pDevice;
+    s_pVkPhysicalDevice = info.m_pPhysicalDevice;
+    return true;
+  }
+
   void SetDevice(plGALDevice& ref_device)
   {
     const plGALNativeDevice native = ref_device.GetNativeDevice();
     if (native.m_Api == plGALNativeApi::D3D12)
       SetDevice(static_cast<ID3D12Device*>(native.m_pDevice));
+    else if (native.m_Api == plGALNativeApi::Vulkan)
+    {
+      if (const plGALVulkanDeviceInfo* pInfo = plGALVulkanNativeHooks::GetDeviceInfo())
+        SetVulkanDevice(*pInfo);
+    }
   }
 
   void ShutdownRuntime()
@@ -165,6 +229,8 @@ namespace
     plStreamline::LogResult(slShutdown(), "slShutdown");
     s_bInitialized = false;
     s_pD3DDevice = nullptr;
+    s_pVkDevice = nullptr;
+    s_pVkPhysicalDevice = nullptr;
     s_bHasAdapterLuid = false;
   }
 
@@ -183,6 +249,21 @@ namespace
       // already; Streamline itself has to be gone before the device.
       ShutdownRuntime();
     }
+  }
+
+  /// Whether Streamline may wrap a game window's swap chain: not in the editor, and not under another vendor's frame
+  /// generation swap chain. The registry re-creates the swap chain when that backend is turned off.
+  bool MayWrapSwapChain()
+  {
+    if (!plStreamline::IsReady() || !plFrameGenerationRegistry::IsAllowedInApplication())
+      return false;
+
+    if (plFrameGenerationBackend* pActive = plFrameGenerationRegistry::GetActiveBackend())
+    {
+      if (!pActive->GetName().IsEqual_NoCase("DLSS") && plFrameGenerationRegistry::GetCapabilities(pActive).m_bReplacesSwapChain)
+        return false;
+    }
+    return true;
   }
 
   /// Lets Streamline see the command queues being created and wrap the swap chain of game windows. With Streamline's
@@ -213,17 +294,9 @@ namespace
     {
       PL_IGNORE_UNUSED(info);
 
-      // Only game windows: the editor's swap chains never present generated frames.
-      if (api != plGALNativeApi::D3D12 || !plStreamline::IsReady() || !plFrameGenerationRegistry::IsAllowedInApplication())
+      // Only game windows, and not under another vendor's frame generation swap chain.
+      if (api != plGALNativeApi::D3D12 || !MayWrapSwapChain())
         return nullptr;
-
-      // Another vendor's frame generation replaces the swap chain with its own; Streamline's proxy must not sit under it.
-      // The registry re-creates the swap chain when that backend is turned off, and Streamline wraps the new one.
-      if (plFrameGenerationBackend* pActive = plFrameGenerationRegistry::GetActiveBackend())
-      {
-        if (!pActive->GetName().IsEqual_NoCase("DLSS") && plFrameGenerationRegistry::GetCapabilities(pActive).m_bReplacesSwapChain)
-          return nullptr;
-      }
 
       void* pProxy = pFactory;
       if (slUpgradeInterface(&pProxy) != sl::Result::eOk || pProxy == pFactory)
@@ -233,6 +306,145 @@ namespace
   };
 
   plStreamlineNativeHook* s_pHook = nullptr;
+
+  /// The Vulkan side of manual hooking: asks for what the Streamline features need while the engine creates the instance
+  /// and device, hands the device to Streamline, and creates game window swap chains through Streamline's proxies so
+  /// DLSS Frame Generation presents its frames and Reflex measures the present.
+  class plStreamlineVulkanHook : public plGALVulkanNativeHook
+  {
+  public:
+    virtual plStringView GetName() const override { return "Streamline"; }
+
+    virtual void GetInstanceRequirements(plGALVulkanInstanceRequirements& inout_requirements) override
+    {
+      for (sl::Feature feature : s_Features)
+      {
+        sl::FeatureRequirements reqs;
+        if (slGetFeatureRequirements(feature, reqs) != sl::Result::eOk)
+          continue;
+
+        for (uint32_t i = 0; i < reqs.vkNumInstanceExtensions; ++i)
+          inout_requirements.m_Extensions.PushBack(reqs.vkInstanceExtensions[i]);
+      }
+
+      // Streamline's Vulkan path is written against Vulkan 1.3.
+      inout_requirements.m_uiMinApiVersion = VK_API_VERSION_1_3;
+    }
+
+    virtual void GetDeviceRequirements(const plGALVulkanPhysicalDeviceInfo& info, plGALVulkanDeviceRequirements& inout_requirements) override
+    {
+      if (info.m_uiVendorId != 0x10DE)
+        return;
+
+      for (sl::Feature feature : s_Features)
+      {
+        sl::FeatureRequirements reqs;
+        if (slGetFeatureRequirements(feature, reqs) != sl::Result::eOk)
+          continue;
+
+        for (uint32_t i = 0; i < reqs.vkNumDeviceExtensions; ++i)
+          inout_requirements.m_Extensions.PushBack(reqs.vkDeviceExtensions[i]);
+
+        inout_requirements.m_uiExtraGraphicsQueues += reqs.vkNumGraphicsQueuesRequired;
+        inout_requirements.m_uiExtraComputeQueues += reqs.vkNumComputeQueuesRequired;
+
+        const VkPhysicalDeviceVulkan12Features features12 = sl::getVkPhysicalDeviceVulkan12Features(reqs.vkNumFeatures12, reqs.vkFeatures12);
+        const VkPhysicalDeviceVulkan13Features features13 = sl::getVkPhysicalDeviceVulkan13Features(reqs.vkNumFeatures13, reqs.vkFeatures13);
+        MergeFeatures(inout_requirements.m_pFeatures, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &features12, sizeof(features12));
+        MergeFeatures(inout_requirements.m_pFeatures, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, &features13, sizeof(features13));
+      }
+    }
+
+    virtual void OnDeviceCreated(const plGALVulkanDeviceInfo& info) override
+    {
+      SetVulkanDevice(info);
+
+      VkDevice device = static_cast<VkDevice>(info.m_pDevice);
+      auto pfnGetDeviceProcAddr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(plStreamlineLoader::GetInterposerProcAddress("vkGetDeviceProcAddr"));
+      if (s_pVkDevice == nullptr || pfnGetDeviceProcAddr == nullptr)
+        return;
+
+      // Streamline's proxies: they return the driver's function for everything Streamline does not intercept.
+      m_pfnCreateSwapchain = reinterpret_cast<PFN_vkCreateSwapchainKHR>(pfnGetDeviceProcAddr(device, "vkCreateSwapchainKHR"));
+      m_Functions.m_pfnDestroySwapchainKHR = reinterpret_cast<void*>(pfnGetDeviceProcAddr(device, "vkDestroySwapchainKHR"));
+      m_Functions.m_pfnGetSwapchainImagesKHR = reinterpret_cast<void*>(pfnGetDeviceProcAddr(device, "vkGetSwapchainImagesKHR"));
+      m_Functions.m_pfnAcquireNextImageKHR = reinterpret_cast<void*>(pfnGetDeviceProcAddr(device, "vkAcquireNextImageKHR"));
+      m_Functions.m_pfnQueuePresentKHR = reinterpret_cast<void*>(pfnGetDeviceProcAddr(device, "vkQueuePresentKHR"));
+      m_pfnDeviceWaitIdle = reinterpret_cast<PFN_vkDeviceWaitIdle>(pfnGetDeviceProcAddr(device, "vkDeviceWaitIdle"));
+    }
+
+    virtual void OnDeviceDestroying(const plGALVulkanDeviceInfo& info) override
+    {
+      PL_IGNORE_UNUSED(info);
+      m_pfnCreateSwapchain = nullptr;
+      m_pfnDeviceWaitIdle = nullptr;
+      m_Functions = {};
+    }
+
+    virtual bool CreateSwapChain(const plGALVulkanSwapChainCreateInfo& info, plGALVulkanSwapChainFunctions& inout_functions, void*& out_pSwapChain) override
+    {
+      if (m_pfnCreateSwapchain == nullptr || m_Functions.m_pfnQueuePresentKHR == nullptr || info.m_pDevice == nullptr || !MayWrapSwapChain())
+        return false;
+
+      VkSwapchainKHR swapChain = VK_NULL_HANDLE;
+      const VkResult result = m_pfnCreateSwapchain(static_cast<VkDevice>(info.m_pDevice->m_pDevice), static_cast<const VkSwapchainCreateInfoKHR*>(info.m_pCreateInfo), nullptr, &swapChain);
+      if (result != VK_SUCCESS || swapChain == VK_NULL_HANDLE)
+      {
+        plLog::Warning("DLSS: Streamline could not create the window's swap chain (VkResult {}); the window presents without it.", static_cast<plInt32>(result));
+        return false;
+      }
+
+      inout_functions.m_pfnDestroySwapchainKHR = m_Functions.m_pfnDestroySwapchainKHR;
+      inout_functions.m_pfnGetSwapchainImagesKHR = m_Functions.m_pfnGetSwapchainImagesKHR;
+      inout_functions.m_pfnAcquireNextImageKHR = m_Functions.m_pfnAcquireNextImageKHR;
+      inout_functions.m_pfnQueuePresentKHR = m_Functions.m_pfnQueuePresentKHR;
+      out_pSwapChain = swapChain;
+      m_SwapChain = swapChain;
+      return true;
+    }
+
+    virtual void OnSwapChainDestroying(plGALSwapChain* pSwapChain, void* pNativeSwapChain) override
+    {
+      PL_IGNORE_UNUSED(pSwapChain);
+
+      // Streamline intercepts vkDeviceWaitIdle to drain the frames it still presents.
+      if (static_cast<VkSwapchainKHR>(pNativeSwapChain) == m_SwapChain && m_pfnDeviceWaitIdle != nullptr && s_pVkDevice != nullptr)
+        m_pfnDeviceWaitIdle(static_cast<VkDevice>(s_pVkDevice));
+      if (static_cast<VkSwapchainKHR>(pNativeSwapChain) == m_SwapChain)
+        m_SwapChain = VK_NULL_HANDLE;
+    }
+
+  private:
+    /// ORs the VkBool32 features of a Vulkan 1.2 or 1.3 structure into the structure of the same type in the chain.
+    static void MergeFeatures(void* pChain, VkStructureType type, const void* pSource, size_t uiSize)
+    {
+      for (VkBaseOutStructure* pStruct = static_cast<VkBaseOutStructure*>(pChain); pStruct != nullptr; pStruct = pStruct->pNext)
+      {
+        if (pStruct->sType != type)
+          continue;
+
+        const size_t uiHeader = sizeof(VkBaseOutStructure);
+        VkBool32* pTarget = reinterpret_cast<VkBool32*>(reinterpret_cast<plUInt8*>(pStruct) + uiHeader);
+        const VkBool32* pFrom = reinterpret_cast<const VkBool32*>(static_cast<const plUInt8*>(pSource) + uiHeader);
+        for (size_t i = 0; i < (uiSize - uiHeader) / sizeof(VkBool32); ++i)
+        {
+          if (pFrom[i] == VK_TRUE)
+            pTarget[i] = VK_TRUE;
+        }
+        return;
+      }
+    }
+
+    PFN_vkCreateSwapchainKHR m_pfnCreateSwapchain = nullptr;
+    PFN_vkDeviceWaitIdle m_pfnDeviceWaitIdle = nullptr;
+    plGALVulkanSwapChainFunctions m_Functions;
+    VkSwapchainKHR m_SwapChain = VK_NULL_HANDLE;
+  };
+
+  plGALVulkanHookQueues GetVulkanHookQueues()
+  {
+    return plGALVulkanNativeHooks::GetHookQueues(s_pVulkanHook);
+  }
 } // namespace
 
 // clang-format off
@@ -262,6 +474,9 @@ void plStreamline::Startup()
   // The hook exists even when Streamline cannot load: it then upgrades nothing.
   s_pHook = PL_DEFAULT_NEW(plStreamlineNativeHook);
   plGALDevice::s_Events.AddEventHandler(DeviceEventHandler);
+
+  // Streamline is initialized for one graphics API. Applications pick theirs with -renderer (D3D12 by default on Windows).
+  s_bVulkan = plCommandLineUtils::GetGlobalInstance()->GetStringOption("-renderer", 0, "DX12").IsEqual_NoCase("Vulkan");
 
   const plStringBuilder sPluginDir = GetPluginDirectory();
   if (plStreamlineLoader::Load(sPluginDir).Failed())
@@ -296,7 +511,7 @@ void plStreamline::Startup()
   prefs.engine = sl::EngineType::eCustom;
   prefs.engineVersion = "0.12";
   prefs.projectId = s_szProjectId;
-  prefs.renderAPI = sl::RenderAPI::eD3D12;
+  prefs.renderAPI = s_bVulkan ? sl::RenderAPI::eVulkan : sl::RenderAPI::eD3D12;
 
   const sl::Result res = slInit(prefs, sl::kSDKVersion);
   if (res != sl::Result::eOk)
@@ -307,7 +522,11 @@ void plStreamline::Startup()
   }
 
   s_bInitialized = true;
-  plLog::Info("DLSS: Streamline initialized.");
+  plLog::Info("DLSS: Streamline initialized for {}.", s_bVulkan ? "Vulkan" : "D3D12");
+
+  // The Vulkan hook has to exist before the engine creates the instance and device.
+  if (s_bVulkan)
+    s_pVulkanHook = PL_DEFAULT_NEW(plStreamlineVulkanHook);
 
   // Plugins loaded after the device was created still get it; only the queue hook is missed then.
   if (plGALDevice* pDevice = plGALDevice::GetDefaultDevice())
@@ -321,6 +540,9 @@ void plStreamline::Shutdown()
 {
   ShutdownRuntime();
 
+  if (s_pVulkanHook != nullptr)
+    PL_DEFAULT_DELETE(s_pVulkanHook);
+
   if (s_pHook != nullptr)
   {
     plGALDevice::s_Events.RemoveEventHandler(DeviceEventHandler);
@@ -332,7 +554,12 @@ void plStreamline::Shutdown()
 
 bool plStreamline::IsReady()
 {
-  return s_bInitialized && s_pD3DDevice != nullptr;
+  return s_bInitialized && (s_pD3DDevice != nullptr || s_pVkDevice != nullptr);
+}
+
+bool plStreamline::IsVulkan()
+{
+  return s_bVulkan;
 }
 
 void* plStreamline::GetD3DDevice()
@@ -346,7 +573,11 @@ bool plStreamline::IsFeatureSupported(sl::Feature feature)
     return false;
 
   sl::AdapterInfo adapter;
-  if (s_bHasAdapterLuid)
+  if (s_pVkPhysicalDevice != nullptr)
+  {
+    adapter.vkPhysicalDevice = s_pVkPhysicalDevice;
+  }
+  else if (s_bHasAdapterLuid)
   {
     adapter.deviceLUID = s_AdapterLuid;
     adapter.deviceLUIDSizeInBytes = sizeof(LUID);
@@ -477,6 +708,25 @@ sl::Resource plStreamline::MakeResource(plGALDevice& ref_device, plGALTextureHan
   plGALNativeTexture texture;
   if (hTexture.IsInvalidated() || ref_device.GetNativeTexture(hTexture, texture).Failed())
     return sl::Resource(sl::ResourceType::eTex2d, nullptr, 0);
+
+  if (s_pVkDevice != nullptr)
+  {
+    // Vulkan has no way to query an image's description, so Streamline is given all of it, with the layout the render
+    // graph leaves the texture in.
+    plGALNativeTextureDetails details;
+    if (ref_device.GetNativeTextureDetails(hTexture, 0, details).Failed())
+      return sl::Resource(sl::ResourceType::eTex2d, nullptr, 0);
+
+    sl::Resource resource(sl::ResourceType::eTex2d, texture.m_pResource, details.m_pMemory, details.m_pView, bUnorderedAccess ? details.m_uiUnorderedAccessLayout : details.m_uiShaderReadLayout);
+    resource.width = texture.m_uiWidth;
+    resource.height = texture.m_uiHeight;
+    resource.nativeFormat = texture.m_uiNativeFormat;
+    resource.mipLevels = texture.m_uiMipLevels;
+    resource.arrayLayers = texture.m_uiArraySize;
+    resource.flags = details.m_uiCreateFlags;
+    resource.usage = details.m_uiUsage;
+    return resource;
+  }
 
   // The render graph left inputs in the compute shader read state and outputs in unordered access.
   const uint32_t uiState = bUnorderedAccess ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;

@@ -6,6 +6,11 @@
 
 #include <sl.h>
 
+// Only the Vulkan types: slSetVulkanInfo takes them.
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
+#include <sl_helpers_vk.h>
+
 // sl_security.h defines its signature check in the header; this is the one file that includes it. It passes NULL for
 // integer handle parameters, which only compiles with the C definition of NULL, not the engine's nullptr.
 #pragma push_macro("NULL")
@@ -39,7 +44,8 @@ namespace
   MACRO(slGetNativeInterface)   \
   MACRO(slGetFeatureFunction)   \
   MACRO(slGetNewFrameToken)     \
-  MACRO(slSetD3DDevice)
+  MACRO(slSetD3DDevice)         \
+  MACRO(slSetVulkanInfo)
 
 #define PL_SL_DECLARE(name) PFun_##name* s_pfn_##name = nullptr;
   PL_SL_FUNCTIONS(PL_SL_DECLARE)
@@ -112,6 +118,11 @@ void plStreamlineLoader::Unload()
 bool plStreamlineLoader::IsLoaded()
 {
   return s_hInterposer != nullptr;
+}
+
+void* plStreamlineLoader::GetInterposerProcAddress(const char* szName)
+{
+  return s_hInterposer != nullptr ? reinterpret_cast<void*>(GetProcAddress(s_hInterposer, szName)) : nullptr;
 }
 
 // Every forwarder fails cleanly while the interposer is not loaded.
@@ -200,6 +211,11 @@ sl::Result slGetNewFrameToken(sl::FrameToken*& token, const uint32_t* frameIndex
 sl::Result slSetD3DDevice(void* d3dDevice)
 {
   return PL_SL_CALL(slSetD3DDevice, d3dDevice);
+}
+
+sl::Result slSetVulkanInfo(const sl::VulkanInfo& info)
+{
+  return PL_SL_CALL(slSetVulkanInfo, info);
 }
 
 #undef PL_SL_CALL
