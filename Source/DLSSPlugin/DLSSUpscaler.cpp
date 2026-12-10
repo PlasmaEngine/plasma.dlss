@@ -69,6 +69,13 @@ namespace
     }
   }
 
+  /// The pre-exposure DLSS is told. DLSS divides the colour by it and multiplies by its exposure, which is 1 because no
+  /// exposure texture is tagged (and ray reconstruction has no auto exposure). The engine's colour already holds the
+  /// view's full exposure (plViewData::m_fPreExposure, around 1e-4 in daylight), so passing that value would hand DLSS raw
+  /// radiance in the thousands and its tonemapped blending would flatten texture detail. With 1 it blends the colour as
+  /// the tonemapper sees it.
+  constexpr float c_fDLSSPreExposure = 1.0f;
+
   /// Tags the inputs and the output both DLSS variants read, then sets the frame's constants unless frame generation
   /// already set them with the camera. Returns the frame id.
   plUInt64 TagCommonInputs(plGALDevice& ref_device, void* pCommandList, const plUpscalerExecuteParams& params, sl::Resource& ref_color, sl::Resource& ref_output, sl::Resource& ref_depth, sl::Resource& ref_motion, sl::Resource& ref_reactive)
@@ -125,7 +132,7 @@ namespace
       options.mode = ToDLSSMode(m_Desc.m_uiQuality);
       options.outputWidth = params.m_uiDisplayWidth;
       options.outputHeight = params.m_uiDisplayHeight;
-      options.preExposure = plMath::Max(params.m_fPreExposure, 0.0001f);
+      options.preExposure = c_fDLSSPreExposure;
       options.colorBuffersHDR = m_Desc.m_bHDR ? sl::Boolean::eTrue : sl::Boolean::eFalse;
       plStreamline::LogResult(slDLSSSetOptions(sl::ViewportHandle(plStreamline::s_uiViewport), options), "slDLSSSetOptions");
 
@@ -177,7 +184,7 @@ namespace
       options.mode = ToDLSSMode(m_Desc.m_uiQuality);
       options.outputWidth = params.m_uiDisplayWidth;
       options.outputHeight = params.m_uiDisplayHeight;
-      options.preExposure = plMath::Max(params.m_fPreExposure, 0.0001f);
+      options.preExposure = c_fDLSSPreExposure;
       options.colorBuffersHDR = m_Desc.m_bHDR ? sl::Boolean::eTrue : sl::Boolean::eFalse;
       // The engine's guide stores roughness in the normal's w.
       options.normalRoughnessMode = sl::DLSSDNormalRoughnessMode::ePacked;
