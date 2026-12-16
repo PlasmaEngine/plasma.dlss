@@ -15,7 +15,7 @@ PackageInfo
 
 	string %MinEngineVersion{"0.14.0"}
 	string %MaxEngineVersion{""}
-	string %AbiTag{"win64-msvc19-0.14.0-abi7-dev"}
+	string %AbiTag{"win64-msvc19-0.14.0-abi20-dev"}
 
 	string %DisplayName{"NVIDIA DLSS"}
 	string %Category{"Rendering"}
