@@ -279,6 +279,12 @@ namespace
       if (api != plGALNativeApi::D3D12 || !SetDevice(static_cast<ID3D12Device*>(pNativeDevice)))
         return nullptr;
 
+      // The proxy device hands out proxy command queues, which only work under Streamline's proxy swap chain. Where
+      // frame generation is not allowed (the editor) the swap chains stay native, and presenting one through a proxy
+      // queue crashes. Super resolution and ray reconstruction need neither proxy.
+      if (!plFrameGenerationRegistry::IsAllowedInApplication())
+        return nullptr;
+
       // PL_STREAMLINE_NO_DEVICE_PROXY=1 creates the queues on the native device, for integration problems.
       if (GetEnvironmentVariableW(L"PL_STREAMLINE_NO_DEVICE_PROXY", nullptr, 0) > 0)
         return nullptr;
