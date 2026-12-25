@@ -2,6 +2,7 @@
 
 #include <DLSSPlugin/Streamline.h>
 #include <DLSSPlugin/StreamlineLoader.h>
+#include <Foundation/Algorithm/HashingUtils.h>
 #include <Foundation/Basics/Platform/Win/IncludeWindows.h>
 #include <Foundation/Configuration/Startup.h>
 #include <Foundation/Strings/StringConversion.h>
@@ -91,10 +92,68 @@ namespace
     return sPath;
   }
 
+  /// How often one place in Streamline's code may write to the engine's log.
+  constexpr plUInt32 s_uiMessagesPerPlace = 3;
+
+  struct MessagePlace
+  {
+    plUInt64 m_uiHash = 0;
+    plUInt32 m_uiCount = 0;
+  };
+  MessagePlace s_MessagePlaces[64];
+
+  // Streamline calls LogCallback on threads of its own.
+  plMutex s_MessageMutex;
+
+  /// Returns how often Streamline has logged from the place that this message comes from, up to one more than
+  /// s_uiMessagesPerPlace. A message is "[time][streamline][warn][thread][run time]file.cpp:163[function] text", and its
+  /// place is "file.cpp:163[function". The text itself can hold pointers that change.
+  plUInt32 CountMessage(plStringView sMessage)
+  {
+    while (sMessage.StartsWith("["))
+    {
+      const char* szGroupEnd = sMessage.FindSubString("]");
+      if (szGroupEnd == nullptr)
+        break;
+      sMessage.SetStartPosition(szGroupEnd + 1);
+    }
+
+    if (const char* szPlaceEnd = sMessage.FindSubString("]"))
+      sMessage = plStringView(sMessage.GetStartPointer(), szPlaceEnd);
+
+    const plUInt64 uiHash = plHashingUtils::xxHash64(sMessage.GetStartPointer(), sMessage.GetElementCount());
+
+    PL_LOCK(s_MessageMutex);
+    for (MessagePlace& place : s_MessagePlaces)
+    {
+      if (place.m_uiCount == 0)
+        place.m_uiHash = uiHash;
+
+      if (place.m_uiHash == uiHash)
+      {
+        place.m_uiCount = plMath::Min(place.m_uiCount + 1, s_uiMessagesPerPlace + 1);
+        return place.m_uiCount;
+      }
+    }
+    return 1;
+  }
+
+  /// Streamline repeats a warning in every frame while its cause lasts. A second 3D view in the editor is one: Streamline
+  /// follows a single swap chain and warns at each present of the others. PL_STREAMLINE_LOG keeps every message.
   void LogCallback(sl::LogType type, const char* szMessage)
   {
     plStringBuilder sMessage = szMessage;
     sMessage.Trim("\r\n ");
+
+    if (type == sl::LogType::eError || type == sl::LogType::eWarn)
+    {
+      const plUInt32 uiCount = CountMessage(sMessage);
+      if (uiCount > s_uiMessagesPerPlace)
+        return;
+      if (uiCount == s_uiMessagesPerPlace)
+        sMessage.Append(" (further messages from this place are left out)");
+    }
+
     switch (type)
     {
       case sl::LogType::eError:
