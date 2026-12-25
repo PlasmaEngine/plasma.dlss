@@ -8,14 +8,14 @@
 PackageInfo
 {
 	string %Id{"plasma.dlss"}
-	string %Version{"2.1.1"}
+	string %Version{"2.1.2"}
 	string %Publisher{"PlasmaTechnology"}
 	string %License{"MIT"}
 	string %Homepage{"https://plasmagameengine.com"}
 
-	string %MinEngineVersion{"0.14.1"}
+	string %MinEngineVersion{"0.14.5"}
 	string %MaxEngineVersion{""}
-	string %AbiTag{"win64-msvc19-0.14.1-abi21-dev"}
+	string %AbiTag{"win64-msvc19-0.14.5-abi22-dev"}
 
 	string %DisplayName{"NVIDIA DLSS"}
 	string %Category{"Rendering"}
